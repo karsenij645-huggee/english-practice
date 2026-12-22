@@ -5,7 +5,7 @@ function save(k,d){try{localStorage.setItem('orbit.'+k,JSON.stringify(d));return
 const extra=read('words',[]),historyMap=read('days',{}),config=read('ai',{mode:0,urls:['','','']})
 for(let [id,...w] of extra)topics.find(t=>t.id===id)?.words.push(w)
 const dirs=['Научный словарь и академический язык','Разговорный словарь'],tabs=['Практика словаря','Практика грамматики','Весь словарь','Вся грамматика'],types=['Карточки','Предложение','Синонимы','Определение']
-let page=0,dir=0,kind=0,rev=0,part='',topic='',filter='',deck=[],pos=0,g=null,seen=false,by=false
+let page=0,activeDirection=0,kind=0,rev=0,activeSection='',topic='',filter='',deck=[],pos=0,g=null,seen=false,by=false
 const day=(d=new Date())=>new Date(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())).toISOString().slice(0,10)
 function count(id){let a=historyMap[id]??=[];if(!a.includes(day())){a.push(day());a.sort();save('days',historyMap)}refresh()}
 function meter(id){
@@ -19,54 +19,157 @@ const hint='<details><summary>Как считается недавняя пра�
 const btn=(s,f,c='')=>'<button class="'+c+'" onclick="'+f+'">'+s+'</button>'
 function sel(label,id,list,v,change=''){return '<label>'+label+'<select id="'+id+'" onchange="'+change+'">'+list.map(([x,s])=>'<option value="'+esc(x)+'" '+(String(x)===String(v)?'selected':'')+'>'+esc(s)+'</option>').join('')+'</select></label>'}
 const indexed=a=>a.map((x,i)=>[i,x]), opts=a=>a.map(t=>[t.id,t.title]), sections=a=>[...new Set(a.map(t=>t.section))].map(x=>[x,x])
-const all=()=>topics.filter(t=>dir<0||t.dir===dir), sub=()=>all().filter(t=>!part||t.section===part), chosen=()=>sub().filter(t=>!topic||t.id===topic)
+const all=()=>topics.filter(t=>activeDirection<0||t.dir===activeDirection), sub=()=>all().filter(t=>!activeSection||t.section===activeSection), chosen=()=>sub().filter(t=>!topic||t.id===topic)
 function show(s){main.innerHTML=s;scrollTo(0,0)}
 function pop(s){dialog.innerHTML=s+btn('Закрыть','dialog.close()','wide');dialog.showModal()}
 function go(i){
- page=i;g=null;part=topic=filter='';dir=-1;by=false
+ page=i;g=null;activeSection=topic=filter='';activeDirection=-1;by=false
  document.querySelector('nav').innerHTML=tabs.map((x,j)=>btn('<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="'+['M7 4h14v16H7z M3 7v10','M4 16L17 3l4 4L8 20H4z M14 6l4 4','M3 4q5-2 9 1 4-3 9-1v16q-5-2-9 0-4-2-9 0z M12 5v15','M4 3h16v18H4z M8 8h8M8 12h8M8 16h5'][j]+'"/></svg>'+x.replace(' ','<br>'),'go('+j+')',i===j?'on':'')).join('')
  let h='<h1>'+tabs[i]+'</h1>'
- if(!i)return show(h+dirs.map((d,j)=>{let a=topics.filter(t=>t.dir===j);return btn('<svg viewBox="0 0 150 150" fill="none" stroke="currentColor" stroke-width="1.3">'+Array.from({length:7},(_,k)=>'<ellipse cx="75" cy="75" rx="72" ry="'+(j?36:25)+'" transform="rotate('+(k*(j?9:26))+' 75 75)"/>').join('')+'<circle cx="75" cy="75" r="10" fill="'+(j?'#154843':'#b8ffcf')+'"/></svg><b>'+d+'</b><span>'+a.flatMap(t=>t.words).length+' карточек · '+a.length+' тем　→</span>','dir='+j+';prepare()','hero '+(j?'mint':''))}).join('')+'<section><b>Сегодня</b><p>Тем в практике · '+Object.values(historyMap).filter(a=>a.includes(day())).length+'</p>'+hint+'</section>')
+ if(!i)return show(h+dirs.map((d,j)=>{let a=topics.filter(t=>t.dir===j);return btn('<svg viewBox="0 0 150 150" fill="none" stroke="currentColor" stroke-width="1.3">'+Array.from({length:7},(_,k)=>'<ellipse cx="75" cy="75" rx="72" ry="'+(j?36:25)+'" transform="rotate('+(k*(j?9:26))+' 75 75)"/>').join('')+'<circle cx="75" cy="75" r="10" fill="'+(j?'#154843':'#b8ffcf')+'"/></svg><b>'+d+'</b><span>'+a.flatMap(t=>t.words).length+' карточек · '+a.length+' тем　→</span>','activeDirection='+j+';prepare()','hero '+(j?'mint':''))}).join('')+'<section><b>Сегодня</b><p>Тем в практике · '+Object.values(historyMap).filter(a=>a.includes(day())).length+'</p>'+hint+'</section>')
  if(i===2)return library()
  show(h+hint+groups.map(name=>'<h2>'+name+'</h2>'+rules.filter(t=>t.group===name).map(t=>'<section><b>'+t.n+'. '+t.title+'</b>'+bar(t)+(i===3?rule(t):'')+btn('Практиковаться →','train('+t.n+')','link')+'</section>').join('')).join(''))
 }
 const rule=t=>'<p>'+t.body+'</p><aside>'+t.ex+'</aside>'
-function filters(){return sel('Раздел','part',[['','Все разделы'],...sections(all())],part,"part=this.value;topic='';redraw()")+sel('Тема','topic',[['','Все темы'],...opts(sub())],topic,'topic=this.value;redraw()')}
+function filters(){return sel('Раздел','part',[['','Все разделы'],...sections(all())],activeSection,"activeSection=this.value;topic='';redraw()")+sel('Тема','topic',[['','Все темы'],...opts(sub())],topic,'topic=this.value;redraw()')}
 function redraw(){page===2?library():prepare()}
-function prepare(){show(btn('← Направления','go(0)','link')+'<h2>'+dirs[dir]+'</h2><section><div class=row>'+btn('Вперемешку',"by=false;part=topic='';prepare()",by?'':'on')+btn('По темам','by=true;prepare()',by?'on':'')+'</div><p></p>'+(by?filters():'')+sel('Задание','kind',indexed(types),kind,'kind=+this.value;prepare()')+(kind<2?sel('Показать сначала','rev',indexed(['Английский → русский','Русский → английский']),rev,'rev=+this.value'):'')+btn('Начать · '+chosen().flatMap(t=>t.words).length,'start()','wide primary')+'</section>')}
+const ratings=read('ratings.v1',{})
+const wordIds=new WeakMap()
+const occurrences=new Map()
+for(const t of topics)for(const w of t.words){
+ const base=JSON.stringify([t.id,w[0],w[1]])
+ const n=occurrences.get(base)||0
+ occurrences.set(base,n+1)
+ wordIds.set(w,w[4]||base+'#'+n)
+}
+let modes=[0],marked=false
+const style=document.createElement('style')
+style.textContent=`
+#flash{touch-action:pan-y pinch-zoom;user-select:none;-webkit-user-select:none;transition:translate .15s}
+#flash.revealed{background:#323976}
+#choices{max-height:26vh;overflow-y:auto;overscroll-behavior:contain}
+#choices button,.pick{width:100%;text-align:left;white-space:normal;line-height:1.35;margin:3px 0}
+#choices button[aria-pressed=true],.pick[aria-pressed=true]{background:#eeefff;color:#373bb2;border-color:#9396ef}
+#votes button{font-size:16px;min-height:52px}
+#votes button:first-child{background:#ffebe5;color:#94381b}
+#votes button:last-child{background:#b5efdb;color:#124435}
+#feedback{text-align:center;padding:6px;margin:4px}#feedback:empty{display:none} @media(max-height:700px){#flash{min-height:132px;margin:5px 0;font-size:22px} #flash small{margin:7px}main h2{font-size:17px;margin:6px 0}#advance{padding:8px;margin-top:4px}}
+#launch{margin-top:12px}
+`
+document.head.append(style)
+function selectGroup(value){
+ activeSection=value;topic=''
+ if(page===2)library()
+ else prepare()
+}
+function sectionPicker(){
+ let choices=sections(all())
+ pop('<h2>Выбери раздел</h2><div id=choices>'+choices.map(([s],i)=>
+ '<button aria-pressed="'+(s===activeSection)+'">'+esc(s)+'</button>').join('')+'</div>')
+ $('choices').querySelectorAll('button').forEach((el,i)=>el.onclick=()=>{dialog.close();selectGroup(choices[i][0])})
+}
+function toggleMode(i){
+ modes=i<0?[0]:modes.includes(i)?modes.filter(x=>x!==i):[...modes,i].sort()
+ if(i===-1)modes=[0,1,2,3]
+ renderModes()
+}
+function renderModes(){
+ $('modes').innerHTML=types.map((s,i)=>'<button class=pick aria-pressed="'+modes.includes(i)+'" onclick="toggleMode('+i+')">'+(modes.includes(i)?'✓　':'○　')+(i?s:'Перевод с переворотом')+'</button>').join('')+
+ btn(modes.length===4?'Только перевод':'Выбрать все','toggleMode('+(modes.length===4?-2:-1)+')','link')+
+ (modes.some(k=>k<2)?'<div>'+sel('Показать сначала','rev',indexed(['Английский → русский','Русский → английский']),rev,'rev=+this.value')+'</div>':'')
+ $('launch').disabled=!modes.length||(by&&!activeSection)
+ $('launch').textContent=!modes.length?'Выбери задание':by&&!activeSection?'Выбери раздел':'Начать · '+chosen().flatMap(t=>t.words).length
+}
+function prepare(){
+ show(btn('← Направления','go(0)','link')+'<h2>'+dirs[activeDirection]+'</h2><section><div class=row>'+
+ btn('Вперемешку',"by=false;activeSection=topic='';prepare()",by?'':'on')+btn('По разделам','by=true;prepare()',by?'on':'')+'</div>'+
+ (by?'<p>Раздел</p>'+btn(esc(activeSection||'Выбрать раздел')+' ▾','sectionPicker()','wide')+
+ (activeSection?sel('Тема','topic',[['','Все темы'],...opts(sub())],topic,'topic=this.value;renderModes()'):''):'')+
+ '<h2>Виды заданий</h2><div id=modes></div><button id=launch class="wide primary" onclick="start()"></button></section>')
+ renderModes()
+}
 function start(){
- if(by&&!part&&!topic)return alert('Выбери раздел или тему')
- deck=chosen().flatMap(t=>t.words.map(w=>({t,w})))
+ if(!modes.length||(by&&!activeSection))return
+ deck=chosen().flatMap(t=>t.words.map(w=>({t,w,id:wordIds.get(w)})))
  for(let i=deck.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[deck[i],deck[j]]=[deck[j],deck[i]]}
+ deck.sort((a,b)=>(ratings[a.id]||0)-(ratings[b.id]||0))
+ deck.forEach((item,i)=>item.mode=modes[i%modes.length])
  pos=0;card()
 }
+function vote(know){
+ if(g||kind||marked||!$('flash'))return
+ marked=true
+ const item=deck[pos]
+ ratings[item.id]=know?Math.min(10,Math.max(0,ratings[item.id]||0)+1):-1
+ save('ratings.v1',ratings)
+ if(know){count(item.t.id);next(false);return}
+ if(!seen)flip()
+ $('votes').hidden=true
+ $('votes').style.display='none'
+ // One extra attempt per pass, even if the answer stays unknown.
+ if(!item.retry)deck.splice(Math.min(deck.length,pos+4),0,{...item,retry:true})
+ $('flash').querySelector('small').textContent=item.retry?'Повторим в следующей тренировке':'Добавлено на повторение'
+ $('advance').textContent='Далее →'
+}
+function bindSwipe(){
+ const el=$('flash')
+ let start=null,blocked=false
+ el.onpointerdown=e=>{
+  if(!e.isPrimary||e.button!==0||marked)return
+  blocked=false;start=[e.clientX,e.clientY,e.pointerId]
+  el.setPointerCapture(e.pointerId)
+ }
+ el.onpointermove=e=>{
+  if(!start||e.pointerId!==start[2])return
+  const x=e.clientX-start[0],y=e.clientY-start[1]
+  if(Math.abs(y)>12&&Math.abs(y)>Math.abs(x)){start=null;blocked=true;el.style.translate='';return}
+  if(Math.abs(x)>10){blocked=true;el.style.translate=Math.max(-22,Math.min(22,x/4))+'px'}
+ }
+ el.onpointercancel=()=>{start=null;el.style.translate=''}
+ el.onpointerup=e=>{
+  if(!start||e.pointerId!==start[2])return
+  const x=e.clientX-start[0],y=e.clientY-start[1]
+  start=null;el.style.translate=''
+  if(Math.abs(x)>=48&&Math.abs(x)>1.4*Math.abs(y)){blocked=true;vote(x>0)}
+ }
+ el.onclick=e=>{if(!marked&&(!blocked||e.detail===0))flip()}
+}
+function flip(){
+ seen=!seen
+ const el=$('flash')
+ el.classList.toggle('revealed',seen)
+ el.innerHTML=esc(deck[pos].w[seen?1-rev:rev])+'<small>↻ Перевернуть</small>'
+}
+
 function train(n){g=rules[n-1];pos=0;card()}
-function flip(){seen=true;let e=$('flash');e.classList.toggle('flip');e.innerHTML=esc(deck[pos].w[e.classList.contains('flip')?1-rev:rev])+'<small>↻ Перевернуть</small>'}
+
 function next(stop){
- if(!g&&!kind&&seen)count(deck[pos].t.id)
- if(stop)return go(page)
+
+ if(stop)return g?go(page):prepare()
  if(++pos<(g?g.tasks.length:deck.length))return card()
  show('<section><h2>Круг завершён</h2>'+btn('Ещё круг',g?'train('+g.n+')':'start()','wide primary')+btn('К списку','go(page)','wide')+'</section>')
 }
 function card(){
- seen=false
+ seen=false;marked=false
+ if(!g)kind=deck[pos].mode
  let {t,w}=g?{t:g,w:g.tasks[pos]}:deck[pos],writing=g||kind
- show('<div class=row><small>'+(pos+1)+' / '+(g?2:deck.length)+'</small>'+btn('Завершить','next(true)','link')+'</div><h2>'+t.title+'</h2>'+bar(t)+(writing?'<section><small>'+(g?'Целевая структура':types[kind])+'</small><h2>'+esc(w[g||kind>1?0:rev])+'</h2>'+(g?w[1]+btn('Посмотреть правило','pop(rule(g))','wide'):kind===1?(rev?'<details><summary>Вспомнить английский вариант</summary>'+esc(w[0])+'</details>':'')+'Напиши предложение с этим выражением.':esc(w[1])+'<p>'+(kind===2?'Введи синонимы через запятую.':'Объясни значение своими словами.')+'</p>')+(!g&&kind===1?'<details><summary>Свой текст для перевода (необязательно)</summary><textarea id=source placeholder="Исходный текст на русском"></textarea></details>':'')+'<textarea id=answer lang=en placeholder="Ответ на английском"></textarea>'+btn('Проверить ответ','checkAnswer(this)','wide primary')+'<aside id=result></aside></section>':'<button class=flash id=flash onclick="flip()">'+esc(w[rev])+'<small>↻ Нажми для перевода</small></button>')+btn('Далее →','next(false)','wide '+(writing?'':'primary')))
+ show('<div class=row><small>'+(pos+1)+' / '+(g?2:deck.length)+'</small>'+btn('Завершить','next(true)','link')+'</div><h2>'+t.title+'</h2>'+bar(t)+(writing?'<section><small>'+(g?'Целевая структура':types[kind])+'</small><h2>'+esc(w[g||kind>1?0:rev])+'</h2>'+(g?w[1]+btn('Посмотреть правило','pop(rule(g))','wide'):kind===1?(rev?'<details><summary>Вспомнить английский вариант</summary>'+esc(w[0])+'</details>':'')+'Напиши предложение с этим выражением.':esc(w[1])+'<p>'+(kind===2?'Введи синонимы через запятую.':'Объясни значение своими словами.')+'</p>')+(!g&&kind===1?'<details><summary>Свой текст для перевода (необязательно)</summary><textarea id=source placeholder="Исходный текст на русском"></textarea></details>':'')+'<textarea id=answer lang=en placeholder="Ответ на английском"></textarea>'+btn('Проверить ответ','checkAnswer(this)','wide primary')+'<aside id=result></aside></section>':'<button class=flash id=flash>'+esc(w[rev])+'<small>↻ Нажми для перевода</small></button>')+(writing?btn('Далее →','next(false)','wide'):'<div id=votes class=row>'+btn('← Не знаю','vote(false)')+btn('Знаю →','vote(true)')+'</div><aside id=feedback role=status></aside><button id=advance class="wide" onclick="next(false)">Пропустить</button>'))
+ if(!writing)bindSwipe()
 }
 
-function library(){show('<h1>Весь словарь</h1>'+btn('＋ Добавить слова','add()','wide primary')+'<section>'+sel('Направление','direction',[[-1,'Оба направления'],...indexed(dirs)],dir,"dir=+this.value;part=topic='';library()")+filters()+sel('Грамматика','gram',[['','Все темы'],...opts(rules)],filter,'filter=this.value;list()')+'<input type=search id=query placeholder="Поиск по словарю" oninput="list()">'+hint+'</section><div id=items></div>');list()}
+function library(){show('<h1>Весь словарь</h1>'+btn('＋ Добавить слова','add()','wide primary')+'<section>'+sel('Направление','direction',[[-1,'Оба направления'],...indexed(dirs)],activeDirection,"activeDirection=+this.value;activeSection=topic='';library()")+filters()+sel('Грамматика','gram',[['','Все темы'],...opts(rules)],filter,'filter=this.value;list()')+'<input type=search id=query placeholder="Поиск по словарю" oninput="list()">'+hint+'</section><div id=items></div>');list()}
 function tag(w){return w[3]||(/\b(must|could|should|might|may|can|would)\b/i.test(w[0])?'g11':'')}
 function list(){let q=$('query').value.trim().toLowerCase();$('items').innerHTML=chosen().map(t=>{
  let a=t.words.filter(w=>(!filter||filter===tag(w))&&w.slice(0,2).join(' ').toLowerCase().includes(q))
  return a.length?'<section><small>'+esc(t.section)+'</small><h2>'+esc(t.title)+'</h2>'+bar(t)+'<details '+(q||filter||topic?'open':'')+'><summary>Карточки · '+a.length+'</summary>'+a.map(w=>'<article><b>'+esc(w[0])+'</b>'+esc(w[1])+'<small>'+esc(w[2])+' '+(rules.find(r=>r.id===tag(w))?.title||'')+'</small></article>').join('')+'</details></section>':''
 }).join('')||'Ничего не найдено'}
 function add(){
- if(dir<0)dir=0
- show(btn('← Словарь','library()','link')+'<h2>Добавить слова</h2><section>'+sel('Направление','direction',indexed(dirs),dir,"dir=+this.value;part=topic='';targets()")+'<div id=targets></div>'+sel('Грамматическая тема','gram',[['','Не указана'],...opts(rules)],'')+'</section><section><h2>Вручную</h2><input id=en placeholder="English"><input id=ru placeholder="Перевод">'+btn('Добавить','insert([[$("en").value,$("ru").value]])'.replaceAll('"',"'"),'wide primary')+'</section><section><h2>С фотографии</h2><label>Камера или галерея<input type=file accept="image/*" id=file></label>'+btn('Распознать на устройстве','ocr(false)','wide')+(config.mode?btn('Отправить фото ассистенту','ocr(true)','wide'):'')+'<aside id=status></aside><textarea id=raw oninput="this.parentElement.lastElementChild.replaceChildren()" placeholder="Одна пара на строку&#10;energy — энергия"></textarea><div class=row>'+btn('Копировать','copyRaw()')+btn('Выбрать строки','parseRows()')+'</div><div id=pairs></div></section>')
+ if(activeDirection<0)activeDirection=0
+ show(btn('← Словарь','library()','link')+'<h2>Добавить слова</h2><section>'+sel('Направление','direction',indexed(dirs),activeDirection,"activeDirection=+this.value;activeSection=topic='';targets()")+'<div id=targets></div>'+sel('Грамматическая тема','gram',[['','Не указана'],...opts(rules)],'')+'</section><section><h2>Вручную</h2><input id=en placeholder="English"><input id=ru placeholder="Перевод">'+btn('Добавить','insert([[$("en").value,$("ru").value]])'.replaceAll('"',"'"),'wide primary')+'</section><section><h2>С фотографии</h2><label>Камера или галерея<input type=file accept="image/*" id=file></label>'+btn('Распознать на устройстве','ocr(false)','wide')+(config.mode?btn('Отправить фото ассистенту','ocr(true)','wide'):'')+'<aside id=status></aside><textarea id=raw oninput="this.parentElement.lastElementChild.replaceChildren()" placeholder="Одна пара на строку&#10;energy — энергия"></textarea><div class=row>'+btn('Копировать','copyRaw()')+btn('Выбрать строки','parseRows()')+'</div><div id=pairs></div></section>')
  targets()
 }
-function targets(){if(!all().some(t=>t.section===part))part=all()[0].section;if(!sub().some(t=>t.id===topic))topic=sub()[0].id
- $('targets').innerHTML=sel('Раздел','section',sections(all()),part,"part=this.value;targets()")+sel('Тема','target',opts(sub()),topic,'topic=this.value')}
+function targets(){if(!all().some(t=>t.section===activeSection))activeSection=all()[0].section;if(!sub().some(t=>t.id===topic))topic=sub()[0].id
+ $('targets').innerHTML=sel('Раздел','section',sections(all()),activeSection,"activeSection=this.value;targets()")+sel('Тема','target',opts(sub()),topic,'topic=this.value')}
 async function copyRaw(){try{await navigator.clipboard.writeText($('raw').value);$('status').textContent='Скопировано'}catch{$('raw').select();$('status').textContent='Выбери «Скопировать» для выделенного текста'}}
 function parseRows(){
  $('pairs').innerHTML=$('raw').value.split(/\n/).filter(x=>x.trim()).map(line=>{
@@ -78,8 +181,8 @@ function batch(){insert([...$('pairs').querySelectorAll('article')].filter(e=>e.
 function insert(rows){
  let a=rows.map(r=>r.map(s=>s.trim()))
  if(!a.length||a.some(r=>!r[0]||!r[1]))return alert('Выбери строки и заполни обе части каждой пары')
- let items=a.map(r=>[topic,...r,'',$('gram').value])
- if(save('words',extra.concat(items))){extra.push(...items);chosen()[0].words.push(...items.map(r=>r.slice(1)));filter='';library()}
+ let items=a.map(r=>[topic,...r,'',$('gram').value,crypto.randomUUID()])
+ if(save('words',extra.concat(items))){extra.push(...items);for(const r of items){let w=r.slice(1);wordIds.set(w,w[4]);chosen()[0].words.push(w)};filter='';library()}
 }
 async function ocr(ai){
  let file=$('file').files[0],s=$('status'),raw=$('raw'),worker
