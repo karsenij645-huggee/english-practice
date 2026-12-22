@@ -51,7 +51,7 @@ function next(stop){
 function card(){
  seen=false
  let {t,w}=g?{t:g,w:g.tasks[pos]}:deck[pos],writing=g||kind
- show('<div class=row><small>'+(pos+1)+' / '+(g?2:deck.length)+'</small>'+btn('Завершить','next(true)','link')+'</div><h2>'+t.title+'</h2>'+bar(t)+(writing?'<section><small>'+(g?'Целевая структура':types[kind])+'</small><h2>'+esc(w[g||kind>1?0:rev])+'</h2>'+(g?w[1]+btn('Посмотреть правило','pop(rule(g))','wide'):kind===1?(rev?'<details><summary>Вспомнить английский вариант</summary>'+esc(w[0])+'</details>':'')+'Напиши предложение с этим выражением.':esc(w[1])+'<p>'+(kind===2?'Введи синонимы через запятую.':'Объясни значение своими словами.')+'</p>')+'<textarea id=answer lang=en placeholder="Ответ на английском"></textarea>'+btn('Проверить ответ','checkAnswer(this)','wide primary')+'<aside id=result></aside></section>':'<button class=flash id=flash onclick="flip()">'+esc(w[rev])+'<small>↻ Нажми для перевода</small></button>')+btn('Далее →','next(false)','wide '+(writing?'':'primary')))
+ show('<div class=row><small>'+(pos+1)+' / '+(g?2:deck.length)+'</small>'+btn('Завершить','next(true)','link')+'</div><h2>'+t.title+'</h2>'+bar(t)+(writing?'<section><small>'+(g?'Целевая структура':types[kind])+'</small><h2>'+esc(w[g||kind>1?0:rev])+'</h2>'+(g?w[1]+btn('Посмотреть правило','pop(rule(g))','wide'):kind===1?(rev?'<details><summary>Вспомнить английский вариант</summary>'+esc(w[0])+'</details>':'')+'Напиши предложение с этим выражением.':esc(w[1])+'<p>'+(kind===2?'Введи синонимы через запятую.':'Объясни значение своими словами.')+'</p>')+(!g&&kind===1?'<details><summary>Свой текст для перевода (необязательно)</summary><textarea id=source placeholder="Исходный текст на русском"></textarea></details>':'')+'<textarea id=answer lang=en placeholder="Ответ на английском"></textarea>'+btn('Проверить ответ','checkAnswer(this)','wide primary')+'<aside id=result></aside></section>':'<button class=flash id=flash onclick="flip()">'+esc(w[rev])+'<small>↻ Нажми для перевода</small></button>')+btn('Далее →','next(false)','wide '+(writing?'':'primary')))
 }
 
 function library(){show('<h1>Весь словарь</h1>'+btn('＋ Добавить слова','add()','wide primary')+'<section>'+sel('Направление','direction',[[-1,'Оба направления'],...indexed(dirs)],dir,"dir=+this.value;part=topic='';library()")+filters()+sel('Грамматика','gram',[['','Все темы'],...opts(rules)],filter,'filter=this.value;list()')+'<input type=search id=query placeholder="Поиск по словарю" oninput="list()">'+hint+'</section><div id=items></div>');list()}
@@ -113,7 +113,7 @@ async function ask(data){
  if(r.status===429)throw Error( 'Квота исчерпана. Проверка смысла недоступна. Используй локальные функции.')
  if(!r.ok)throw Error()
  let {text}=await r.json();if(!text)throw Error();return text
- }catch{throw Error('Ассистент недоступен. Проверка смысла недоступна.')}finally{clearTimeout(timer)}
+ }catch(e){if(e.message.startsWith('Квота'))throw e;throw Error('Ассистент недоступен. Проверка смысла недоступна.')}finally{clearTimeout(timer)}
 }
 const synonyms={analyze:['examine','study','investigate'],assess:['evaluate','appraise','judge'],estimate:['approximate','gauge'],investigate:['examine','explore','study'],identify:['recognize','pinpoint'],avoid:['evade','steer clear of'],agree:['concur','see eye to eye'],arrange:['organize','organise','schedule'],complain:['grumble','protest'],decide:['choose','make up one’s mind']}
 let linter
@@ -130,13 +130,12 @@ async function checkAnswer(button){
  if(!answer){out.textContent='Введи ответ';return}
  let {t,w}=g?{t:g,w:g.tasks[pos]}:deck[pos],task=g?'Грамматика':types[kind]
  count(t.id);button.disabled=true;out.textContent='Проверяем…'
- let notes=[]
+ let source=$('source')?.value.trim(),notes=[]
  if(!g&&kind===1)notes.push('Поиск формы · '+((' '+stem(answer)+' ').includes(' '+stem(w[0])+' ')?'найдено возможное совпадение':'совпадение не найдено, сложные формы могут пропускаться'))
  if(!g&&kind===2)notes.push(...answer.toLowerCase().split(/[,;\n]+/).filter(x=>x.trim()).map(x=>x.trim()+' — '+(synonyms[w[0]]?.includes(x.trim())?'есть в списке':'нет в списке, нужна проверка')))
  notes.push(await grammar(answer));out.textContent=notes.join('\n\n')
- if(config.mode){try{notes.push(await ask({task,topic:t.title,target:w.slice(0,2),answer}))}catch(e){notes.push(e.message)}}else notes.push('Проверка смысла и уместности недоступна. Для разбора структуры и объяснений подключи ассистента.')
+ if(config.mode){try{notes.push(await ask({task,source,topic:t.title,target:w.slice(0,2),answer}))}catch(e){notes.push(e.message)}}else notes.push('Проверка смысла и уместности недоступна. Для разбора структуры и объяснений подключи ассистента.')
  out.textContent=notes.join('\n\n');button.disabled=false
  save('results',[...read('results',[]),{date:day(),id:t.id,answer,notes}].slice(-50))
 }
 go(0)
-
