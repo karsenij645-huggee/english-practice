@@ -9,7 +9,7 @@ let page=0,activeDirection=0,kind=0,rev=0,activeSection='',topic='',filter='',de
 const day=(d=new Date())=>new Date(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())).toISOString().slice(0,10)
 function count(id){let a=historyMap[id]??=[];if(!a.includes(day())){a.push(day());a.sort();save('days',historyMap)}refresh()}
 function meter(id){
- let a=historyMap[id]||[],days=a.map(x=>(Date.parse(day())-Date.parse(x))/86400000).filter(x=>x>=0&&x<14),p=Math.min(100,days.reduce((s,x)=>s+(x<7?20:10),0))
+ let a=historyMap[id]||[],days=a.map(x=>(Date.parse(day())-Date.parse(x))/86400000).filter(x=>x>=0&&x<14),p=practiceScore(id)
  return '<small>Недавняя практика · '+p+'%</small><progress max=100 value='+p+'></progress><small>'+(!a.length?'Ещё не практиковалось':(days.length?'':'Пора повторить · ')+a.at(-1).split('-').reverse().join('.'))+' · '+days.length+' дн. из 14</small>'
 }
 const bar=t=>'<div data-id="'+t.id+'">'+meter(t.id)+'</div>'
@@ -23,12 +23,12 @@ const all=()=>topics.filter(t=>activeDirection<0||t.dir===activeDirection), sub=
 function show(s){main.innerHTML=s;scrollTo(0,0)}
 function pop(s){dialog.innerHTML=s+btn('Закрыть','dialog.close()','wide');dialog.showModal()}
 function go(i){
- page=i;g=null;activeSection=topic=filter='';activeDirection=-1;by=false
+ page=i;g=null;grammarQueue=null;activeSection=topic=filter='';activeDirection=-1;by=false
  document.querySelector('nav').innerHTML=tabs.map((x,j)=>btn('<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="'+['M7 4h14v16H7z M3 7v10','M4 16L17 3l4 4L8 20H4z M14 6l4 4','M3 4q5-2 9 1 4-3 9-1v16q-5-2-9 0-4-2-9 0z M12 5v15','M4 3h16v18H4z M8 8h8M8 12h8M8 16h5'][j]+'"/></svg>'+x.replace(' ','<br>'),'go('+j+')',i===j?'on':'')).join('')
  let h='<h1>'+tabs[i]+'</h1>'
- if(!i)return show(h+dirs.map((d,j)=>{let a=topics.filter(t=>t.dir===j);return btn('<svg viewBox="0 0 150 150" fill="none" stroke="currentColor" stroke-width="1.3">'+Array.from({length:7},(_,k)=>'<ellipse cx="75" cy="75" rx="72" ry="'+(j?36:25)+'" transform="rotate('+(k*(j?9:26))+' 75 75)"/>').join('')+'<circle cx="75" cy="75" r="10" fill="'+(j?'#154843':'#b8ffcf')+'"/></svg><b>'+d+'</b><span>'+a.flatMap(t=>t.words).length+' карточек · '+a.length+' тем　→</span>','activeDirection='+j+';prepare()','hero '+(j?'mint':''))}).join('')+'<section><b>Сегодня</b><p>Тем в практике · '+Object.values(historyMap).filter(a=>a.includes(day())).length+'</p>'+hint+'</section>')
+ if(!i)return show(h+dirs.map((d,j)=>{let a=topics.filter(t=>t.dir===j);return btn('<svg viewBox="0 0 150 150" fill="none" stroke="currentColor" stroke-width="1.3">'+Array.from({length:7},(_,k)=>'<ellipse cx="75" cy="75" rx="72" ry="'+(j?36:25)+'" transform="rotate('+(k*(j?9:26))+' 75 75)"/>').join('')+'<circle cx="75" cy="75" r="10" fill="'+(j?'#154843':'#b8ffcf')+'"/></svg><b>'+d+'</b><span>'+a.flatMap(t=>t.words).length+' карточек · '+a.length+' тем　→</span>','activeDirection='+j+';prepare()','hero '+(j?'mint':''))}).join('')+'<section><b>Сегодня</b><p>Тем в практике · '+Object.entries(historyMap).filter(([id,a])=>!id.startsWith('word:')&&a.includes(day())).length+'</p>'+hint+'</section>')
  if(i===2)return library()
- show(h+hint+groups.map(name=>'<h2>'+name+'</h2>'+rules.filter(t=>t.group===name).map(t=>'<section><b>'+t.n+'. '+t.title+'</b>'+bar(t)+(i===3?rule(t):'')+btn('Практиковаться →','train('+t.n+')','link')+'</section>').join('')).join(''))
+ show(h+(i===1?'<section><b>Повторение по прогрессу</b><p>'+adaptiveHint+'</p>'+btn('Подобрать 6 тем','autoGrammar()','wide primary')+'</section>':'')+hint+groups.map(name=>'<h2>'+name+'</h2>'+rules.filter(t=>t.group===name).map(t=>'<section><b>'+t.n+'. '+t.title+'</b>'+bar(t)+(i===3?rule(t):'')+btn('Практиковаться →','train('+t.n+')','link')+'</section>').join('')).join(''))
 }
 const rule=t=>'<p>'+t.body+'</p><aside>'+t.ex+'</aside>'
 function filters(){return sel('Раздел','part',[['','Все разделы'],...sections(all())],activeSection,"activeSection=this.value;topic='';redraw()")+sel('Тема','topic',[['','Все темы'],...opts(sub())],topic,'topic=this.value;redraw()')}
@@ -57,6 +57,93 @@ style.textContent=`
 #launch{margin-top:12px}
 `
 document.head.append(style)
+// Keep word history separate from topic IDs while sharing the same calendar.
+const wordKey=w=>'word:'+wordIds.get(w)
+function wordBar(w){
+ const id=wordKey(w)
+ return '<div class="wordMeter" data-id="'+esc(id)+'">'+meter(id)+'</div>'
+}
+function practiceScore(id){
+ const now=Date.parse(day())
+ return Math.min(100,(historyMap[id]||[]).reduce((sum,date)=>{
+  const age=(now-Date.parse(date))/86400000
+  return sum+(age<0||age>=14?0:age<7?20:10)
+ },0))
+}
+// Weighted sampling without replacement. A fully practiced item retains a chance.
+function prioritize(items,key){
+ return items.map(item=>({item,rank:-Math.log(1-Math.random())/(1+(100-practiceScore(key(item)))/20)}))
+ .sort((a,b)=>a.rank-b.rank).map(entry=>entry.item)
+}
+let grammarQueue=null,shortRound=false
+function autoGrammar(){
+ grammarQueue=prioritize(rules,t=>t.id).slice(0,6).map(t=>({t,task:t.tasks[Math.floor(Math.random()*t.tasks.length)]}))
+ pos=0;g=grammarQueue[0].t;card()
+}
+const savedPicks=read('picks.v1',{})
+let draft,choicesForList
+function pool(){
+ const ids=!by&&savedPicks[activeDirection]?new Set(savedPicks[activeDirection]):null
+ return chosen().flatMap(t=>t.words.map(w=>({t,w,id:wordIds.get(w)}))).filter(x=>!ids||ids.has(x.id))
+}
+function pickWords(){
+ choicesForList=all().flatMap(t=>t.words.map(w=>({t,w,id:wordIds.get(w)})))
+ draft=new Set(savedPicks[activeDirection]||[])
+ pop('<h2 tabindex="-1" autofocus>Слова для тренировки</h2><input id=findWord type=search placeholder="Слово, перевод или тема" oninput="drawList()">'+
+ '<div class=row>'+btn('Все найденные','pickMatches()')+btn('Снять все','draft.clear();drawList()')+'</div>'+
+ '<div id=pickRows></div><button id=applyList class="wide primary" onclick="applyPicks()"></button>')
+ drawList()
+}
+function matches(x){
+ const q=$('findWord').value.trim().toLowerCase()
+ return (x.w[0]+' '+x.w[1]+' '+x.t.section+' '+x.t.title).toLowerCase().includes(q)
+}
+function pickMatches(){
+ choicesForList.filter(matches).forEach(x=>draft.add(x.id));drawList()
+}
+function updateTotal(){
+ $('applyList').textContent='Применить · '+draft.size
+ $('applyList').disabled=!draft.size
+}
+function drawList(){
+ $('pickRows').innerHTML=choicesForList.map((x,i)=>matches(x)?
+ '<label><input type=checkbox value="'+i+'" '+(draft.has(x.id)?'checked':'')+'><span><b>'+esc(x.w[0])+'</b> · '+practiceScore(wordKey(x.w))+'%<br>'+esc(x.w[1])+'<br><small>'+esc(x.t.title)+'</small></span></label>':'').join('')||'Ничего не найдено'
+ $('pickRows').onchange=e=>{
+  const id=choicesForList[e.target.value].id
+  if(e.target.checked)draft.add(id);else draft.delete(id)
+  updateTotal()
+ }
+ updateTotal()
+}
+function applyPicks(clear=false){
+ if(clear)delete savedPicks[activeDirection]
+ else{
+  if(!draft.size)return
+  savedPicks[activeDirection]=[...draft]
+  dialog.close()
+ }
+ save('picks.v1',savedPicks);prepare()
+}
+function pickControls(){
+ const selected=savedPicks[activeDirection]
+ return '<p><b>'+(selected?'Мой список · '+pool().length:'Весь словарь · '+pool().length)+'</b></p>'+
+ btn(selected?'Изменить список':'Выбрать слова','pickWords()','wide')+
+ (selected?btn('Вернуть весь словарь','applyPicks(true)','link'):'')
+}
+const adaptiveHint='<small>Чем ниже процент за последние 14 дней, тем чаще слово или тема попадает в подборку. Процент отражает регулярность занятий.</small>'
+style.textContent+=`
+#pickRows{height:38dvh;max-height:40vh;overflow:auto;overscroll-behavior:contain;margin:12px 0}
+#pickRows label{display:flex;align-items:center;gap:12px;border-bottom:1px solid #e5e7f0;padding:10px 2px;overflow-wrap:anywhere}
+#pickRows input{accent-color:#4647cb;margin:0;width:22px;height:22px;min-height:22px}
+#pickRows b{font-size:16px;color:#192348}
+.wordMeter{background:#f0f3fa;border-radius:12px;padding:8px 12px;margin:8px 0}
+.wordMeter small:first-child:before{content:"Слово · "}
+.wordMeter progress{accent-color:#11816b;display:block;margin:4px 0}
+.wordMeter small{font-size:13px}
+#translation{font-size:18px;color:#424ba6;margin:-6px 0 14px}
+`
+
+
 function selectGroup(value){
  activeSection=value;topic=''
  if(page===2)library()
@@ -77,22 +164,31 @@ function renderModes(){
  $('modes').innerHTML=types.map((s,i)=>'<button class=pick aria-pressed="'+modes.includes(i)+'" onclick="toggleMode('+i+')">'+(modes.includes(i)?'✓　':'○　')+(i?s:'Перевод с переворотом')+'</button>').join('')+
  btn(modes.length===4?'Только перевод':'Выбрать все','toggleMode('+(modes.length===4?-2:-1)+')','link')+
  (modes.some(k=>k<2)?'<div>'+sel('Показать сначала','rev',indexed(['Английский → русский','Русский → английский']),rev,'rev=+this.value')+'</div>':'')
- $('launch').disabled=!modes.length||(by&&!activeSection)
- $('launch').textContent=!modes.length?'Выбери задание':by&&!activeSection?'Выбери раздел':'Начать · '+chosen().flatMap(t=>t.words).length
+ $('launch').disabled=!modes.length||(by&&!activeSection)||!pool().length
+ $('launch').textContent=!modes.length?'Выбери задание':by&&!activeSection?'Выбери раздел':'Начать · '+pool().length
+ $('brief').disabled=$('launch').disabled
+ $('brief').textContent='По прогрессу · '+Math.min(12,pool().length)
 }
 function prepare(){
  show(btn('← Направления','go(0)','link')+'<h2>'+dirs[activeDirection]+'</h2><section><div class=row>'+
  btn('Вперемешку',"by=false;activeSection=topic='';prepare()",by?'':'on')+btn('По разделам','by=true;prepare()',by?'on':'')+'</div>'+
  (by?'<p>Раздел</p>'+btn(esc(activeSection||'Выбрать раздел')+' ▾','sectionPicker()','wide')+
- (activeSection?sel('Тема','topic',[['','Все темы'],...opts(sub())],topic,'topic=this.value;renderModes()'):''):'')+
- '<h2>Виды заданий</h2><div id=modes></div><button id=launch class="wide primary" onclick="start()"></button></section>')
+ (activeSection?sel('Тема','topic',[['','Все темы'],...opts(sub())],topic,'topic=this.value;renderModes()'):''):pickControls())+
+ '<h2>Виды заданий</h2><div id=modes></div><button id=launch class="wide primary" onclick="start(false)"></button><button id=brief class=wide onclick="start(true)"></button>'+adaptiveHint+'</section>')
  renderModes()
 }
-function start(){
+function start(short=false){
  if(!modes.length||(by&&!activeSection))return
- deck=chosen().flatMap(t=>t.words.map(w=>({t,w,id:wordIds.get(w)})))
- for(let i=deck.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[deck[i],deck[j]]=[deck[j],deck[i]]}
- deck.sort((a,b)=>(ratings[a.id]||0)-(ratings[b.id]||0))
+ shortRound=short
+ deck=prioritize(pool(),x=>wordKey(x.w))
+ if(!deck.length)return
+ if(short){
+  deck.sort((a,b)=>Number(ratings[b.id]<0)-Number(ratings[a.id]<0))
+  deck=deck.slice(0,12)
+ }else{
+  const priority=x=>ratings[x.id]<0?-1:practiceScore(wordKey(x.w))+(ratings[x.id]||0)
+  deck.sort((a,b)=>priority(a)-priority(b))
+ }
  deck.forEach((item,i)=>item.mode=modes[i%modes.length])
  pos=0;card()
 }
@@ -102,7 +198,7 @@ function vote(know){
  const item=deck[pos]
  ratings[item.id]=know?Math.min(10,Math.max(0,ratings[item.id]||0)+1):-1
  save('ratings.v1',ratings)
- if(know){count(item.t.id);next(false);return}
+ if(know){count(wordKey(item.w));count(item.t.id);next(false);return}
  if(!seen)flip()
  $('votes').hidden=true
  $('votes').style.display='none'
@@ -141,19 +237,19 @@ function flip(){
  el.innerHTML=esc(deck[pos].w[seen?1-rev:rev])+'<small>↻ Перевернуть</small>'
 }
 
-function train(n){g=rules[n-1];pos=0;card()}
+function train(n){grammarQueue=null;g=rules[n-1];pos=0;card()}
 
 function next(stop){
 
  if(stop)return g?go(page):prepare()
- if(++pos<(g?g.tasks.length:deck.length))return card()
- show('<section><h2>Круг завершён</h2>'+btn('Ещё круг',g?'train('+g.n+')':'start()','wide primary')+btn('К списку','go(page)','wide')+'</section>')
+ if(++pos<(grammarQueue?.length??(g?g.tasks.length:deck.length))){if(grammarQueue)g=grammarQueue[pos].t;return card()}
+ show('<section><h2>Круг завершён</h2>'+btn('Ещё круг',grammarQueue?'autoGrammar()':g?'train('+g.n+')':'start(shortRound)','wide primary')+btn('К списку','go(page)','wide')+'</section>')
 }
 function card(){
  seen=false;marked=false
  if(!g)kind=deck[pos].mode
- let {t,w}=g?{t:g,w:g.tasks[pos]}:deck[pos],writing=g||kind
- show('<div class=row><small>'+(pos+1)+' / '+(g?2:deck.length)+'</small>'+btn('Завершить','next(true)','link')+'</div><h2>'+t.title+'</h2>'+bar(t)+(writing?'<section><small>'+(g?'Целевая структура':types[kind])+'</small><h2>'+esc(w[g||kind>1?0:rev])+'</h2>'+(g?w[1]+btn('Посмотреть правило','pop(rule(g))','wide'):kind===1?(rev?'<details><summary>Вспомнить английский вариант</summary>'+esc(w[0])+'</details>':'')+'Напиши предложение с этим выражением.':esc(w[1])+'<p>'+(kind===2?'Введи синонимы через запятую.':'Объясни значение своими словами.')+'</p>')+(!g&&kind===1?'<details><summary>Свой текст для перевода (необязательно)</summary><textarea id=source placeholder="Исходный текст на русском"></textarea></details>':'')+'<textarea id=answer lang=en placeholder="Ответ на английском"></textarea>'+btn('Проверить ответ','checkAnswer(this)','wide primary')+'<aside id=result></aside></section>':'<button class=flash id=flash>'+esc(w[rev])+'<small>↻ Нажми для перевода</small></button>')+(writing?btn('Далее →','next(false)','wide'):'<div id=votes class=row>'+btn('← Не знаю','vote(false)')+btn('Знаю →','vote(true)')+'</div><aside id=feedback role=status></aside><button id=advance class="wide" onclick="next(false)">Пропустить</button>'))
+ let {t,w}=g?{t:g,w:grammarQueue?.[pos].task??g.tasks[pos]}:deck[pos],writing=g||kind
+ show('<div class=row><small>'+(pos+1)+' / '+(grammarQueue?.length??(g?2:deck.length))+'</small>'+btn('Завершить','next(true)','link')+'</div><h2>'+t.title+'</h2>'+bar(t)+(g?'':wordBar(w))+(writing?'<section><small>'+(g?'Целевая структура':types[kind])+'</small><h2>'+esc(w[g||kind>1?0:rev])+'</h2>'+(g?w[1]+btn('Посмотреть правило','pop(rule(g))','wide'):kind===1?'<p id=translation>'+esc(w[1-rev])+'</p>'+'Напиши предложение с этим выражением.':esc(w[1])+'<p>'+(kind===2?'Введи синонимы через запятую.':'Объясни значение своими словами.')+'</p>')+(!g&&kind===1?'<details><summary>Свой текст для перевода (необязательно)</summary><textarea id=source placeholder="Исходный текст на русском"></textarea></details>':'')+'<textarea id=answer lang=en placeholder="Ответ на английском"></textarea>'+btn('Проверить ответ','checkAnswer(this)','wide primary')+'<aside id=result></aside></section>':'<button class=flash id=flash>'+esc(w[rev])+'<small>↻ Нажми для перевода</small></button>')+(writing?btn('Далее →','next(false)','wide'):'<div id=votes class=row>'+btn('← Не знаю','vote(false)')+btn('Знаю →','vote(true)')+'</div><aside id=feedback role=status></aside><button id=advance class="wide" onclick="next(false)">Пропустить</button>'))
  if(!writing)bindSwipe()
 }
 
@@ -161,7 +257,7 @@ function library(){show('<h1>Весь словарь</h1>'+btn('＋ Добави
 function tag(w){return w[3]||(/\b(must|could|should|might|may|can|would)\b/i.test(w[0])?'g11':'')}
 function list(){let q=$('query').value.trim().toLowerCase();$('items').innerHTML=chosen().map(t=>{
  let a=t.words.filter(w=>(!filter||filter===tag(w))&&w.slice(0,2).join(' ').toLowerCase().includes(q))
- return a.length?'<section><small>'+esc(t.section)+'</small><h2>'+esc(t.title)+'</h2>'+bar(t)+'<details '+(q||filter||topic?'open':'')+'><summary>Карточки · '+a.length+'</summary>'+a.map(w=>'<article><b>'+esc(w[0])+'</b>'+esc(w[1])+'<small>'+esc(w[2])+' '+(rules.find(r=>r.id===tag(w))?.title||'')+'</small></article>').join('')+'</details></section>':''
+ return a.length?'<section><small>'+esc(t.section)+'</small><h2>'+esc(t.title)+'</h2>'+bar(t)+'<details '+(q||filter||topic?'open':'')+'><summary>Карточки · '+a.length+'</summary>'+a.map(w=>'<article><b>'+esc(w[0])+'</b>'+esc(w[1])+'<small>'+esc(w[2])+' '+(rules.find(r=>r.id===tag(w))?.title||'')+'</small>'+wordBar(w)+'</article>').join('')+'</details></section>':''
 }).join('')||'Ничего не найдено'}
 function add(){
  if(activeDirection<0)activeDirection=0
@@ -232,7 +328,7 @@ async function checkAnswer(button){
  let answer=$('answer').value.trim(),out=$('result')
  if(!answer){out.textContent='Введи ответ';return}
  let {t,w}=g?{t:g,w:g.tasks[pos]}:deck[pos],task=g?'Грамматика':types[kind]
- count(t.id);button.disabled=true;out.textContent='Проверяем…'
+ if(!g)count(wordKey(w));count(t.id);button.disabled=true;out.textContent='Проверяем…'
  let source=$('source')?.value.trim(),notes=[]
  if(!g&&kind===1)notes.push('Поиск формы · '+((' '+stem(answer)+' ').includes(' '+stem(w[0])+' ')?'найдено возможное совпадение':'совпадение не найдено, сложные формы могут пропускаться'))
  if(!g&&kind===2)notes.push(...answer.toLowerCase().split(/[,;\n]+/).filter(x=>x.trim()).map(x=>x.trim()+' — '+(synonyms[w[0]]?.includes(x.trim())?'есть в списке':'нет в списке, нужна проверка')))
