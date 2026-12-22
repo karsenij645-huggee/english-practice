@@ -261,7 +261,7 @@ function list(){let q=$('query').value.trim().toLowerCase();$('items').innerHTML
 }).join('')||'Ничего не найдено'}
 function add(){
  if(activeDirection<0)activeDirection=0
- show(btn('← Словарь','library()','link')+'<h2>Добавить слова</h2><section>'+sel('Направление','direction',indexed(dirs),activeDirection,"activeDirection=+this.value;activeSection=topic='';targets()")+'<div id=targets></div>'+sel('Грамматическая тема','gram',[['','Не указана'],...opts(rules)],'')+'</section><section><h2>Вручную</h2><input id=en placeholder="English"><input id=ru placeholder="Перевод">'+btn('Добавить','insert([[$("en").value,$("ru").value]])'.replaceAll('"',"'"),'wide primary')+'</section><section><h2>С фотографии</h2><label>Камера или галерея<input type=file accept="image/*" id=file></label>'+btn('Распознать на устройстве','ocr(false)','wide')+(config.mode?btn('Отправить фото ассистенту','ocr(true)','wide'):'')+'<aside id=status></aside><textarea id=raw oninput="this.parentElement.lastElementChild.replaceChildren()" placeholder="Одна пара на строку&#10;energy — энергия"></textarea><div class=row>'+btn('Копировать','copyRaw()')+btn('Выбрать строки','parseRows()')+'</div><div id=pairs></div></section>')
+ show(btn('← Словарь','library()','link')+'<h2>Добавить слова</h2><section>'+sel('Направление','direction',indexed(dirs),activeDirection,"activeDirection=+this.value;activeSection=topic='';targets()")+'<div id=targets></div>'+sel('Грамматическая тема','gram',[['','Не указана'],...opts(rules)],'')+'</section><section><h2>Вручную</h2><input id=en placeholder="English"><input id=ru placeholder="Перевод">'+btn('Добавить','insert([[$("en").value,$("ru").value]])'.replaceAll('"',"'"),'wide primary')+'</section><section><h2>С фотографии</h2><label>Камера или галерея<input type=file accept="image/*" id=file></label>'+btn('Распознать на устройстве','ocr(false)','wide')+(config.mode===2?btn('Отправить фото ассистенту','ocr(true)','wide'):'')+'<aside id=status></aside><textarea id=raw oninput="this.parentElement.lastElementChild.replaceChildren()" placeholder="Одна пара на строку&#10;energy — энергия"></textarea><div class=row>'+btn('Копировать','copyRaw()')+btn('Выбрать строки','parseRows()')+'</div><div id=pairs></div></section>')
  targets()
 }
 function targets(){if(!all().some(t=>t.section===activeSection))activeSection=all()[0].section;if(!sub().some(t=>t.id===topic))topic=sub()[0].id
@@ -297,17 +297,68 @@ async function ocr(ai){
  s.textContent='Проверь текст и раздели пары знаком —'
  }catch(e){s.textContent=ai?e.message:'Не удалось прочитать фото. Попробуй другой снимок или введи текст вручную.'}finally{worker?.terminate()}
 }
+let identity
+const b64=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes)))
+function deviceKey(){
+ if(!identity)identity=(async()=>{
+  const db=await new Promise((resolve,reject)=>{
+   const r=indexedDB.open('orbit.gemma.device',1)
+   r.onupgradeneeded=()=>r.result.createObjectStore('keys')
+   r.onsuccess=()=>resolve(r.result)
+   r.onerror=()=>reject(r.error)
+  })
+  const request=r=>new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})
+  try{
+   let pair=await request(db.transaction('keys').objectStore('keys').get('device'))
+   if(!pair){
+    pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify'])
+    await request(db.transaction('keys','readwrite').objectStore('keys').put(pair,'device'))
+   }
+   return {device:b64(await crypto.subtle.exportKey('raw',pair.publicKey)),key:pair.privateKey}
+  }finally{db.close()}
+ })().catch(e=>{identity=null;throw e})
+ return identity
+}
+async function showDevice(){
+ const area=$('deviceCode')
+ try{
+  area.value=(await deviceKey()).device;area.hidden=false;area.select()
+ }catch{area.hidden=false;area.value='Не удалось сохранить ключ устройства. Проверь доступ к хранилищу браузера.'}
+}
+async function gemmaCheck(url,data,signal){
+ const {device,key}=await deviceKey()
+ const body=JSON.stringify({...data,device,time:Date.now()})
+ const signature=await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},key,new TextEncoder().encode(url+'\n'+body))
+ const r=await fetch(url,{method:'POST',credentials:'omit',redirect:'error',headers:{'Content-Type':'application/json','X-Signature':b64(signature)},body,signal})
+ const result=await r.json().catch(()=>({}))
+ if(r.status===429)return result.error==='rate'?'Слишком много запросов. Подожди минуту. Ответ сохранён.':'Квота Workers AI исчерпана. Ответ сохранён. Harper остаётся доступен.'
+ if(r.status===403)return 'Устройство не авторизовано. Проверь код устройства в Worker и время на телефоне.'
+ if(result.error==='setup')return 'Worker ещё не настроен. Проверь разрешённые устройства и подтверждение Workers Free.'
+ if(r.status===400||r.status===413)return 'Проверь длину задания и ответа. Максимум 4000 символов в ответе.'
+ if(!r.ok||!result.verdict||!result.explanation||!result.corrected)throw Error()
+ return 'Gemma 4 · '+result.verdict+'\n'+result.explanation+'\n\nАнглийский вариант\n'+result.corrected
+}
+function taskDetails(t,w,task,answer,source){
+ const base={task,topic:t.title,answer,source}
+ if(task==='Грамматика')return {...base,structure:w[0],instruction:w[1],criteria:t.body,reference:t.ex}
+ return {...base,word:w[0],meaning:w[1],instruction:['','Напиши предложение с этим выражением.','Введи синонимы через запятую.','Объясни значение своими словами.'][kind],
+ reference:kind===2?Object.hasOwn(synonyms,w[0])?synonyms[w[0]]:undefined:undefined,
+ criteria:kind===1?'Проверь формы слова, контекст и смысл исходного текста, если он дан.':kind===2?'Оцени каждый вариант по указанному значению.':'Сохрани существенный смысл без буквального совпадения.'}
+}
+
 function setup(){
- pop('<h2>Ассистент</h2><p>При включении ответы и задания отправляются выбранному сервису. Фото — только по отдельной кнопке. Укажи HTTPS-адрес защищённого шлюза без ключей.</p>'+sel('Проверка смысла','mode',indexed(['Только на устройстве','Cloudflare · Llama Vision','Ollama · Qwen3.5']),config.mode)+[1,2].map(i=>'<label>'+(i===1?'Worker':'Компьютер')+'<input id=url'+i+' type=url value="'+esc(config.urls[i])+'" placeholder="https://…"></label>').join('')+btn('Сохранить','configure()','wide primary'))
+ pop('<h2>Ассистент</h2><p>При включении ответы и задания отправляются выбранному сервису. Фото — только по отдельной кнопке. Укажи HTTPS-адрес защищённого шлюза без ключей.</p>'+sel('Проверка смысла','mode',indexed(['Только на устройстве','Cloudflare · Gemma 4','Ollama · Qwen3.5']),config.mode)+[1,2].map(i=>'<label>'+(i===1?'Worker':'Компьютер')+'<input id=url'+i+' type=url value="'+esc(config.urls[i])+'" placeholder="https://…"></label>').join('')+'<details><summary>Cloudflare · разрешить устройство</summary><p>Укажи адрес Worker с окончанием /check. Добавь открытый код этого браузера в DEVICE_KEYS на Worker. Секреты сюда не вводи.</p>'+btn('Показать код устройства','showDevice()','wide')+'<textarea hidden readonly id=deviceCode></textarea></details>'+btn('Сохранить','configure()','wide primary'))
 }
 function configure(){
  let mode=+$('mode').value,urls=['',$('url1').value.trim(),$('url2').value.trim()]
  try{for(let s of urls.slice(1).filter(Boolean)){let u=new URL(s);if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash)throw Error()}if(mode&&!urls[mode])throw Error()}catch{return alert('Проверь адрес HTTPS')}
+ if(mode===1){let u=new URL(urls[1]);if(u.pathname!=='/check')return alert('Нужен адрес Worker с окончанием /check');urls[1]=u.href}
  Object.assign(config,{mode,urls});save('ai',config);dialog.close()
 }
 async function ask(data){
  let signal=new AbortController(),timer=setTimeout(()=>signal.abort(),45000)
  try{
+ if(config.mode===1)return await gemmaCheck(config.urls[1],data,signal.signal)
  let r=await fetch(config.urls[config.mode],{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:signal.signal})
  if(r.status===429)throw Error( 'Квота исчерпана. Проверка смысла недоступна. Используй локальные функции.')
  if(!r.ok)throw Error()
@@ -327,13 +378,15 @@ function stem(a){return a.toLowerCase().replace(/\b(went|gone|made|took|taken|ga
 async function checkAnswer(button){
  let answer=$('answer').value.trim(),out=$('result')
  if(!answer){out.textContent='Введи ответ';return}
- let {t,w}=g?{t:g,w:g.tasks[pos]}:deck[pos],task=g?'Грамматика':types[kind]
+ let {t,w}=g?{t:g,w:grammarQueue?.[pos].task??g.tasks[pos]}:deck[pos],task=g?'Грамматика':types[kind]
  if(!g)count(wordKey(w));count(t.id);button.disabled=true;out.textContent='Проверяем…'
  let source=$('source')?.value.trim(),notes=[]
  if(!g&&kind===1)notes.push('Поиск формы · '+((' '+stem(answer)+' ').includes(' '+stem(w[0])+' ')?'найдено возможное совпадение':'совпадение не найдено, сложные формы могут пропускаться'))
  if(!g&&kind===2)notes.push(...answer.toLowerCase().split(/[,;\n]+/).filter(x=>x.trim()).map(x=>x.trim()+' — '+(synonyms[w[0]]?.includes(x.trim())?'есть в списке':'нет в списке, нужна проверка')))
+ const payload=taskDetails(t,w,task,answer,source)
+ const remote=config.mode?ask(config.mode===1?payload:{...payload,target:w.slice(0,2)}).catch(e=>e.message):null
  notes.push(await grammar(answer));out.textContent=notes.join('\n\n')
- if(config.mode){try{notes.push(await ask({task,source,topic:t.title,target:w.slice(0,2),answer}))}catch(e){notes.push(e.message)}}else notes.push('Проверка смысла и уместности недоступна. Для разбора структуры и объяснений подключи ассистента.')
+ if(remote){out.textContent+='\n\nАссистент проверяет…';notes.unshift(await remote)}else notes.push('Проверка смысла и уместности недоступна. Для разбора структуры и объяснений подключи ассистента.')
  out.textContent=notes.join('\n\n');button.disabled=false
  save('results',[...read('results',[]),{date:day(),id:t.id,answer,notes}].slice(-50))
 }
